@@ -11,6 +11,13 @@ from typing import Any, TypedDict
 # The maximum number of HTTP Link rel="alternate" links followed for one URL.
 MAX_ALTERNATE_LINKS = 10
 
+# The content types of HTML documents, from which load_document extracts the
+# JSON-LD script elements.
+HTML_CONTENT_TYPES = ('text/html', 'application/xhtml+xml')
+
+# The content types for which a Link header to a JSON-LD context is ignored.
+NO_CONTEXT_LINK_CONTENT_TYPES = ('application/ld+json',) + HTML_CONTENT_TYPES
+
 
 class RemoteDocument(TypedDict):
     """Shape returned by a JSON-LD document loader.
