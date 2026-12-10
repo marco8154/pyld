@@ -223,3 +223,82 @@ def test_link_alternate_loop_is_cut_off(loader_class, alternate_server_url):
         loader_class()(f'{alternate_server_url}/loop')
 
     assert _AlternateHandler.request_count == MAX_ALTERNATE_LINKS + 1
+
+
+class _ContentTypeHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        script = (
+            '<script type="application/ld+json">'
+            '{"@id": "http://example.org/s", "http://example.org/p": "café"}'
+            '</script>'
+        ).encode()
+        if self.path == '/page.html':
+            content_type = 'text/html; charset=utf-8'
+            body = b'<html><head>' + script + b'</head></html>'
+        elif self.path == '/no-charset.html':
+            content_type = 'text/html'
+            body = b'<html><head>' + script + b'</head></html>'
+        elif self.path == '/page.xhtml':
+            content_type = 'application/xhtml+xml'
+            body = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                + script
+                + b'</head></html>'
+            )
+        else:
+            content_type = 'application/json; charset=utf-8'
+            body = b'{"path": "%s"}' % self.path.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        if not self.path.startswith('/page') and self.path != '/no-charset.html':
+            self.send_header(
+                'Link', '<other.jsonld>; rel="alternate"; type="application/ld+json"'
+            )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+@pytest.fixture
+def content_type_server_url():
+    """Local HTTP server serving HTML and JSON with a charset parameter."""
+    server = HTTPServer(('127.0.0.1', 0), _ContentTypeHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f'http://127.0.0.1:{server.server_address[1]}'
+    server.shutdown()
+
+
+@pytest.mark.parametrize('path', ['page.html', 'no-charset.html', 'page.xhtml'])
+@pytest.mark.parametrize('loader_class', [RequestsDocumentLoader, AioHttpDocumentLoader])
+def test_html_document_is_loaded(loader_class, path, content_type_server_url):
+    """
+    An HTML or XHTML document is returned as text, decoded as UTF-8 unless the
+    content type has another charset, so its JSON-LD script elements are
+    extracted.
+    """
+    expanded = jsonld.expand(
+        f'{content_type_server_url}/{path}',
+        options={'documentLoader': loader_class()},
+    )
+
+    assert expanded == [
+        {'@id': 'http://example.org/s', 'http://example.org/p': [{'@value': 'café'}]}
+    ]
+
+
+@pytest.mark.parametrize('loader_class', [RequestsDocumentLoader, AioHttpDocumentLoader])
+def test_json_with_charset_ignores_alternate_link(
+    loader_class, content_type_server_url
+):
+    """
+    A JSON document served with a charset parameter is a JSON document, so its
+    alternate link is not followed.
+    """
+    remote_doc = loader_class()(f'{content_type_server_url}/doc.json')
+
+    assert remote_doc['document'] == {'path': '/doc.json'}
+    assert remote_doc['contentType'] == 'application/json'
