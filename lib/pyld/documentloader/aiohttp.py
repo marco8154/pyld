@@ -15,7 +15,9 @@ import urllib.parse as urllib_parse
 
 from pyld import iri_resolver
 from pyld.documentloader.base import (
+    HTML_CONTENT_TYPES,
     MAX_ALTERNATE_LINKS,
+    NO_CONTEXT_LINK_CONTENT_TYPES,
     DocumentLoader,
     RemoteDocument,
 )
@@ -88,7 +90,9 @@ class AioHttpDocumentLoader(DocumentLoader):
                 async with session.get(url,
                                        headers=headers,
                                        **self.kwargs) as response:
-                    content_type = response.headers.get('content-type')
+                    # the media type without parameters such as charset
+                    content_type = response.headers.get(
+                        'content-type', '').split(';')[0].strip().lower()
                     if not content_type:
                         content_type = 'application/octet-stream'
                     doc = {
@@ -101,7 +105,7 @@ class AioHttpDocumentLoader(DocumentLoader):
                         linked_context = parse_link_header(link_header).get(
                             LINK_HEADER_REL)
                         # only 1 related link header permitted
-                        if linked_context and content_type != 'application/ld+json':
+                        if linked_context and content_type not in NO_CONTEXT_LINK_CONTENT_TYPES:
                             if isinstance(linked_context, list):
                                 raise JsonLdError(
                                     'URL could not be dereferenced, '
@@ -129,7 +133,11 @@ class AioHttpDocumentLoader(DocumentLoader):
                             return await self.async_loader(
                                 alternate_url, headers,
                                 alternate_count=alternate_count + 1)
-                    doc['document'] = await response.json(content_type=None)
+                    if content_type in HTML_CONTENT_TYPES:
+                        # load_document extracts the JSON-LD script elements
+                        doc['document'] = await response.text()
+                    else:
+                        doc['document'] = await response.json(content_type=None)
                     return doc
         except JsonLdError as e:
             raise e
