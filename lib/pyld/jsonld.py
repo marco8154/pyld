@@ -6765,7 +6765,10 @@ def load_html(input, url, profile, options):
 
     :return: the extracted JSON.
     """
-    document = lxml.html.fromstring(input)
+    # parse bytes, as lxml refuses a str with an XML encoding declaration
+    document = lxml.html.fromstring(
+        input.encode('utf-8'), parser=lxml.html.HTMLParser(encoding='utf-8')
+    )
     # potentially update options[:base]
     html_base = document.xpath('/html/head/base/@href')
     if html_base:
