@@ -15,7 +15,9 @@ import urllib.parse as urllib_parse
 
 from pyld import iri_resolver
 from pyld.documentloader.base import (
+    HTML_CONTENT_TYPES,
     MAX_ALTERNATE_LINKS,
+    NO_CONTEXT_LINK_CONTENT_TYPES,
     DocumentLoader,
     RemoteDocument,
 )
@@ -83,7 +85,9 @@ class RequestsDocumentLoader(DocumentLoader):
                 }
             response = self.session.get(url, headers=headers, **self.kwargs)
 
-            content_type = response.headers.get('content-type')
+            # the media type without parameters such as charset
+            content_type = response.headers.get(
+                'content-type', '').split(';')[0].strip().lower()
             if not content_type:
                 content_type = 'application/octet-stream'
             doc = {
@@ -96,7 +100,7 @@ class RequestsDocumentLoader(DocumentLoader):
                 linked_context = parse_link_header(link_header).get(
                     LINK_HEADER_REL)
                 # only 1 related link header permitted
-                if linked_context and content_type != 'application/ld+json':
+                if linked_context and content_type not in NO_CONTEXT_LINK_CONTENT_TYPES:
                     if isinstance(linked_context, list):
                         raise JsonLdError(
                             'URL could not be dereferenced, '
@@ -123,7 +127,14 @@ class RequestsDocumentLoader(DocumentLoader):
                         linked_alternate['target'], response.url)
                     return self._load(
                         alternate_url, options, alternate_count=alternate_count + 1)
-            doc['document'] = response.json()
+            if content_type in HTML_CONTENT_TYPES:
+                # load_document extracts the JSON-LD script elements; decode
+                # as UTF-8 unless a charset is given, not as ISO-8859-1
+                if 'charset' not in response.headers.get('content-type', ''):
+                    response.encoding = 'utf-8'
+                doc['document'] = response.text
+            else:
+                doc['document'] = response.json()
             return doc
         except JsonLdError as e:
             raise e
